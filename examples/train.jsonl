@@ -1,0 +1,8 @@
+{"messages":[{"role":"user","content":"Where can I see my orders?"},{"role":"assistant","content":"Open your account and choose Order history."}]}
+{"messages":[{"role":"user","content":"How do I return an order?"},{"role":"assistant","content":"Open Order history, select the order and choose Return."}]}
+{"messages":[{"role":"user","content":"Where is my receipt?"},{"role":"assistant","content":"Open the order and select Download receipt."}]}
+{"messages":[{"role":"user","content":"Can I change my password?"},{"role":"assistant","content":"Go to Account settings and select Change password."}]}
+{"messages":[{"role":"user","content":"Where do I add an address?"},{"role":"assistant","content":"Select Address book in your account."}]}
+{"messages":[{"role":"user","content":"Can I see the shipping status?"},{"role":"assistant","content":"Open Order history and select Track shipment."}]}
+{"messages":[{"role":"user","content":"Can I buy a gift card?"},{"role":"assistant","content":"Choose Gift cards from the store menu."}]}
+{"messages":[{"role":"user","content":"Can I contact the support team?"},{"role":"assistant","content":"Use the help menu and select Contact support."}]}

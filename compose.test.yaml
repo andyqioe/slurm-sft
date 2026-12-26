@@ -1,0 +1,17 @@
+# Loopback-only, disposable integration services. Never use these test credentials for deployment.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: sft
+      POSTGRES_PASSWORD: ${SFT_TEST_PASSWORD:?provide a fresh SFT_TEST_PASSWORD}
+      POSTGRES_DB: sft
+    ports: ["127.0.0.1:15432:5432"]
+    tmpfs: ["/var/lib/postgresql/data"]
+  temporal:
+    image: temporalio/temporal:1.5.1
+    command: ["server","start-dev","--ip","0.0.0.0","--headless"]
+    ports: ["127.0.0.1:17233:7233"]
+  s3:
+    image: motoserver/moto:5.1.18
+    ports: ["127.0.0.1:17654:5000"]

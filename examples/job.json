@@ -1,0 +1,8 @@
+{
+  "base_model": "Qwen/Qwen2.5-7B-Instruct",
+  "training_dataset": "replace-with-training-dataset-id",
+  "validation_dataset": "replace-with-validation-dataset-id",
+  "adapter": {"type": "lora", "rank": 32, "alpha": 64, "dropout": 0.05},
+  "training": {"epochs": 3, "learning_rate": 0.0002, "max_sequence_length": 4096},
+  "budget": {"max_gpu_hours": 40}
+}

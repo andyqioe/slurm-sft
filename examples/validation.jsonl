@@ -1,0 +1,2 @@
+{"messages":[{"role":"user","content":"Where can I print a receipt?"},{"role":"assistant","content":"Select Download receipt on the order page and print the file."}]}
+{"messages":[{"role":"user","content":"I want to send something back."},{"role":"assistant","content":"Find the purchase in Order history and select Return."}]}
