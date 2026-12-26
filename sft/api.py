@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from sft import billing
-from sft.config import GPUS, MAX_UPLOAD, TARGETS, JobSpec, Resume, Settings, canonical, sha
+from sft.config import GPUS, MAX_UPLOAD, JobSpec, Resume, Settings, canonical, sha
 from sft.control import TERMINAL
 from sft.data import process
 from sft.db import Artifact, Attempt, Database, Dataset, Entry, Job, owned, uid
@@ -66,18 +66,7 @@ def create_app(cfg: Settings | None = None):
 
     @app.get("/v1/models")
     def models(tenant=Depends(auth)):
-        return [
-            {
-                "id": cfg.model,
-                "revision": cfg.revision,
-                "test_only": cfg.local,
-                "adapter": "lora",
-                "target_modules": TARGETS,
-                "gpus": GPUS,
-                "max_length": 4096,
-                "rate_usd_micros_per_gpu_hour": cfg.gpu_price_micros,
-            }
-        ]
+        return [cfg.catalog]
 
     @app.post("/v1/datasets", status_code=201)
     def create_dataset(tenant=Depends(auth)):
@@ -141,7 +130,7 @@ def create_app(cfg: Settings | None = None):
         return {"id": ds.id, "status": ds.status, **ds.stats}
 
     def estimate(s, tenant, spec):
-        if spec.base_model != cfg.model:
+        if spec.base_model != cfg.model or not cfg.catalog["exports"]["adapter_download"]:
             raise HTTPException(422, "Model outside approved catalog")
         try:
             billing.check_budget(spec.budget.seconds)

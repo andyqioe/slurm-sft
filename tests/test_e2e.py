@@ -35,7 +35,7 @@ def drive(c, client, url, stop, timeout=150):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("ranks", [1, int(os.getenv("SFT_TEST_RANKS", "2"))])
+@pytest.mark.parametrize("ranks", sorted({1, 2, int(os.getenv("SFT_TEST_RANKS", "2"))}))
 def test_real_training_resume_and_download(cfg, client, spec, ranks):
     cfg = replace(cfg, local_world=ranks)
     # Run enough optimizer steps to observe and interrupt training even on fast CPUs.

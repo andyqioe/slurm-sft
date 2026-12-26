@@ -108,6 +108,34 @@ class Settings:
         return "tiny-v1" if self.tiny else REVISION
 
     @property
+    def catalog(self):
+        # Export rights are attached to an exact model revision and service profile.
+        if self.tiny:
+            license_id, license_url = None, None
+        elif (self.model, self.revision) == (QWEN, REVISION):
+            license_id = "apache-2.0"
+            license_url = f"https://huggingface.co/{QWEN}/blob/{REVISION}/LICENSE"
+        else:
+            raise ValueError("Model revision has no export policy")
+        return {
+            "id": self.model,
+            "revision": self.revision,
+            "license": license_id,
+            "license_url": license_url,
+            "test_only": self.local,
+            "exports": {
+                "adapter_download": True,
+                "private_hub": not self.local,
+                "full_weights": False,
+            },
+            "adapter": "lora",
+            "target_modules": TARGETS,
+            "gpus": GPUS,
+            "max_length": 4096,
+            "rate_usd_micros_per_gpu_hour": self.gpu_price_micros,
+        }
+
+    @property
     def model_path(self):
         return self.root / "models" / self.revision
 

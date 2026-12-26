@@ -7,6 +7,7 @@ database, private object bucket and encrypted shared filesystem. Run the worker
 on a Slurm submission host with access to the same absolute Python environment
 and checkout paths as the compute nodes. The compute image must have the
 appropriate NVIDIA driver, a working NCCL stack and a single eight-H100 topology.
+The launcher requests 16 CPUs in the allocation and the job step, two per process.
 The gateway uses `sbatch`, `squeue`, `scontrol`, `scancel`, `sacct` and `srun`.
 
 ```text
@@ -110,6 +111,36 @@ an external provider are outside this milestone.
   cannot supply scripts, launch flags, arbitrary models, remote code or
   serialized checkpoints. The service account and storage policies are part
   of the trust boundary. Do not allow interactive access to the submission UID.
+
+## Capacity at 1,024 GPUs
+
+The initial fleet has 128 eight-GPU nodes. Its physical ceiling is 128
+simultaneous LoRA jobs or 24,576 GPU-hours per day. Holding 13 nodes for
+maintenance and failure recovery leaves 115 concurrent slots and 22,080
+GPU-hours per day before idle periods and cleanup. For mean allocated
+runtime `H` hours and mean cleanup `C` hours, the steady-state upper bound
+is `115 × 24 / (H + C)` completions per day. Measure these values by dataset
+size and sequence length before advertising a completion time. Use Slurm
+fair share and limits on the service account to keep within the pilot size.
+
+| Bottleneck | Sizing check |
+| --- | --- |
+| Model loading | A BF16 snapshot occupies about 15.2 GB. A simultaneous cold read by 128 nodes is roughly 1.95 TB if the eight ranks share the node page cache. Without reuse it can approach 15.6 TB. Pre-stage the read-only snapshot or throttle starts. |
+| Recovery storage | Rank 32 uses 20,185,088 FP32 trainable parameters. Parameters and two Adam moments total about 242 MB per save before metadata. Three saves for each of 128 jobs require about 93 GB. Add 0.73 GB for each paused job and reserve space for incomplete uploads. |
+| Checkpoint bursts | A synchronized save across 128 nodes writes about 31 GB. Completing within 120 seconds requires more than 258 MB/s in aggregate, plus headroom for serialization, barriers and retries. Measure tail latency with concurrent restores and downloads. |
+| Scheduler | A five-second activity interval implies approximately 26 live status calls per second for 128 running jobs. Include queued jobs and accounting lookups in load tests. Batch queries or reduce polling if the site RPC budget is lower. |
+
+Start with one qualified node, then raise the partition limit in stages. Record
+queue wait, time to first step, tokens per second, peak memory, checkpoint
+duration, recovery time, cleanup failures and ledger discrepancies before each
+increase. The figures above are planning bounds.
+
+The broader 7–70B roadmap requires distinct qualified profiles. A dense 70B
+model alone uses roughly 140 GB in BF16. Use sharded training across a
+topology selected from measured memory and interconnect throughput for those
+models. Full fine-tuning also needs optimizer sharding, distributed recovery,
+a separate export rights decision and a verified, sharded full-weight format.
+The current API rejects those requests.
 
 ## Recovery, usage and monitoring
 

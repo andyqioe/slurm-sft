@@ -55,3 +55,36 @@ def test_regular_checkpoint_does_not_stop_optimizer(tmp_path):
     cb.last -= 901
     result = cb.on_step_end(None, SimpleNamespace(global_step=2, max_steps=3), TrainerControl())
     assert result.should_save and not result.should_training_stop
+
+
+def test_cpu_worker_refuses_paid_job(cfg, client, spec):
+    from sft.control import Controller
+    from sft.db import Job
+
+    worker = Controller(cfg)
+    job_id = client.post("/v1/fine-tuning/jobs", json=spec).json()["id"]
+    with worker.db.session(write=True) as db:
+        db.get(Job, job_id).price = 3_500_000
+    with pytest.raises(RuntimeError, match="billing profiles"):
+        worker.advance(job_id)
+    with worker.db.session() as db:
+        job = db.get(Job, job_id)
+        assert job.active is None and job.used == 0
+
+
+def test_nonzero_tariff_reconciliation_is_idempotent():
+    from sft.billing import settle, usage
+
+    entries = []
+    session = SimpleNamespace(add=entries.append)
+    job = SimpleNamespace(id="ft_test", cap=144_000, price=3_500_000, used=0, active="at_1")
+    attempt = SimpleNamespace(id="at_1", phase="running", wall_seconds=3600, elapsed=1800)
+    pending = usage(job, attempt)
+    assert pending["cost_usd_micros"] == 0
+    assert pending["estimated_total_usd_micros"] == 14_000_000
+    for _ in range(2):
+        settle(session, job, attempt, 1800, credit=False)
+    result = usage(job, None)
+    assert not result["simulated"]
+    assert result["gpu_seconds"] == 14_400 and len(entries) == 1
+    assert result["cost_usd_micros"] == 14_000_000 and job.active is None

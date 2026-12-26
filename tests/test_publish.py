@@ -4,7 +4,7 @@ import pytest
 import torch
 from safetensors.torch import save
 
-from sft.artifacts import pack, verify
+from sft.artifacts import expected_shapes, pack, verify
 from sft.cli import check_url, publish
 from sft.config import ARTIFACT_FILES, QWEN, REVISION, TARGETS, TINY, sha
 from sft.storage import write_json
@@ -31,21 +31,31 @@ class Hub:
         return SimpleNamespace(oid="b" * 40)
 
 
-def example(path, test=False):
+def example(path, test=False, unexpected=False, cpu=False):
     model = TINY if test else QWEN
     rev = "tiny-v1" if test else REVISION
-    weights = save({"layer.lora_A.weight": torch.ones((3, 2))})
+    matrices = {k: torch.ones(shape) for k, shape in expected_shapes(model, 1).items()}
+    if unexpected:
+        matrices["base_model.model.lm_head.weight"] = torch.ones((2, 2))
+    weights = save(matrices)
     (path / ARTIFACT_FILES[1]).write_bytes(weights)
     write_json(
         path / "adapter_config.json",
-        dict(base_model_name_or_path=model, revision=rev, peft_type="LORA", target_modules=TARGETS),
+        dict(
+            base_model_name_or_path=model,
+            revision=rev,
+            peft_type="LORA",
+            target_modules=TARGETS,
+            r=1,
+        ),
     )
     write_json(
         path / "manifest.json",
         dict(
             base_model_id=model,
             base_model_revision=rev,
-            test_only=test,
+            test_only=test or cpu,
+            trainable_parameters=sum(t.numel() for t in matrices.values()),
             weights_sha256=sha(weights),
         ),
     )
@@ -75,6 +85,20 @@ def test_no_unsafe_publish(private, occupied, local, tmp_path):
     hub = Hub(private, occupied)
     with pytest.raises(ValueError):
         publish(example(tmp_path, local), "org/adapter", api=hub)
+    assert not hub.commits
+
+
+def test_refuse_unexpected_weights_with_matching_checksums(tmp_path):
+    hub = Hub()
+    with pytest.raises(ValueError, match="Unexpected adapter tensors"):
+        publish(example(tmp_path, unexpected=True), "org/adapter", api=hub)
+    assert not hub.commits
+
+
+def test_real_qwen_cpu_package_cannot_publish(tmp_path):
+    hub = Hub()
+    with pytest.raises(ValueError, match="production"):
+        publish(example(tmp_path, cpu=True), "org/adapter", api=hub)
     assert not hub.commits
 
 

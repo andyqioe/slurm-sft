@@ -19,8 +19,10 @@ accounting parsing, repeated job submission, ledger credits, budget cutoffs,
 checkpoint integrity and retention, scratch cleanup, and Hub privacy checks.
 The integration tests interrupt real tiny-model optimizers on one and two CPU
 ranks, restart the controller and compare every adapter tensor with an
-uninterrupted run at the same world size. `SFT_TEST_RANKS=8` replaces the
-two-rank case with eight Gloo workers. These tests require local sockets.
+uninterrupted run at the same world size. `SFT_TEST_RANKS=8` adds an
+eight-rank Gloo case. These tests require local sockets. Fixed CPU gradient
+buckets preserve reduction order after restart. The numerical tolerance of
+the production BF16/NCCL path requires hardware qualification.
 
 The private-Hub unit tests use an in-memory client and never contact a customer
 repository. A live write requires the explicit publishing command and a private
@@ -80,6 +82,7 @@ same snapshot, run the following command on a BF16-capable CPU.
 
 ```bash
 python scripts/smoke.py --snapshot "$SNAPSHOT" --archive var/qwen-test.zip
+HF_HUB_OFFLINE=1 OMP_NUM_THREADS=4 python scripts/qwen_check.py "$SNAPSHOT" --archive var/qwen-test.zip
 ```
 
 The `qwen-cpu` test uses the pinned model, eight example conversations,
@@ -91,7 +94,10 @@ printed step and ledger. The test checks that API metrics match the
 downloaded evaluation, that ledger entries reconcile, and that the
 recovery data is removed. Add `--services` to use the loopback test stack.
 The optional `--archive` path must be new. The CLI blocks publishing this
-test artifact. The example dataset is too small for quality conclusions.
+test artifact. The second command independently verifies the tensor set and
+snapshot digests, loads the adapter in a new Transformers process, reports the
+change from base logits and checks greedy generation. The example dataset
+is too small for quality conclusions.
 
 ## Slurm hardware acceptance
 

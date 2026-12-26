@@ -2,8 +2,11 @@
 
 import io
 import json
+import math
 from pathlib import Path
 from zipfile import ZIP_STORED, ZipFile
+
+from safetensors import SafetensorError, deserialize
 
 from sft.config import ARTIFACT_FILES, QWEN, REVISION, TARGETS, TINY, sha
 from sft.storage import atomic, write_json
@@ -77,6 +80,21 @@ def pack(path: Path):
     return buf.getvalue()
 
 
+def expected_shapes(model_id, rank):
+    """Only the catalog's attention projection A/B matrices can cross the export boundary."""
+    if type(rank) is not int or not 1 <= rank <= 64:
+        raise ValueError("Invalid LoRA rank")
+    layers, hidden, kv = (2, 32, 16) if model_id == TINY else (28, 3584, 512)
+    expected = {}
+    for layer in range(layers):
+        for target in TARGETS:
+            path = f"base_model.model.model.layers.{layer}.self_attn.{target}."
+            width = kv if target in ("k_proj", "v_proj") else hidden
+            expected[path + "lora_A.weight"] = [rank, hidden]
+            expected[path + "lora_B.weight"] = [width, rank]
+    return expected
+
+
 def verify(data: bytes):
     with ZipFile(io.BytesIO(data)) as z:
         if (
@@ -103,4 +121,16 @@ def verify(data: bytes):
         or meta["weights_sha256"] != sha(files["adapter_model.safetensors"])
     ):
         raise ValueError("Adapter metadata mismatch")
+    expected_tensors = expected_shapes(meta["base_model_id"], cfg.get("r"))
+    try:
+        tensors = deserialize(files["adapter_model.safetensors"])
+    except SafetensorError as exc:
+        raise ValueError("Invalid adapter weights") from exc
+    if (
+        {name: tensor["shape"] for name, tensor in tensors} != expected_tensors
+        or any(tensor["dtype"] != "F32" for _, tensor in tensors)
+        or sum(math.prod(shape) for shape in expected_tensors.values())
+        != meta["trainable_parameters"]
+    ):
+        raise ValueError("Unexpected adapter tensors")
     return files

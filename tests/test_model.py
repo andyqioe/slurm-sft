@@ -118,7 +118,7 @@ def test_real_qwen_tokenization():
 def test_corrupt_base_rejected_before_loading(tmp_path):
     from sft.models import verify_weights
 
-    (tmp_path / "model.safetensors.index.json").write_text("{}")
+    (tmp_path / "LICENSE").write_text("changed license")
     with pytest.raises(ValueError, match="checksum"):
         verify_weights(tmp_path)
 
@@ -138,3 +138,36 @@ def test_full_cpu_profile_cannot_bill_or_request_a_cluster(tmp_path):
         replace(profile, gpu_price_micros=1)
     with pytest.raises(ValueError, match="one rank"):
         replace(profile, local_world=8)
+
+
+def test_undeclared_weight_override_rejected(tmp_path):
+    from sft.models import verify_weights
+
+    (tmp_path / "model.safetensors").write_bytes(b"unexpected")
+    with pytest.raises(ValueError, match="standalone"):
+        verify_weights(tmp_path)
+
+
+def test_catalog_explicit_export_grants(tmp_path):
+    from dataclasses import replace
+
+    from sft.config import REVISION, Settings
+
+    cfg = Settings(
+        tmp_path,
+        "postgresql+psycopg://localhost/db",
+        {},
+        bucket="private",
+        temporal="localhost:7233",
+        gpu_price_micros=3_500_000,
+    )
+    assert cfg.catalog["license"] == "apache-2.0"
+    assert cfg.catalog["license_url"].endswith(f"/{REVISION}/LICENSE")
+    assert cfg.catalog["exports"] == {
+        "adapter_download": True,
+        "private_hub": True,
+        "full_weights": False,
+    }
+    for backend in ("local", "qwen-cpu"):
+        local = replace(cfg, backend=backend, gpu_price_micros=0)
+        assert local.catalog["test_only"] and not local.catalog["exports"]["private_hub"]

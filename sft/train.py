@@ -263,7 +263,10 @@ def run(path):
             gradient_checkpointing_kwargs={"use_reentrant": False},
             seed=42,
             data_seed=42,
-            ddp_find_unused_parameters=False,
+            # The tiny Gloo fixture checks bitwise recovery. Keep its gradient
+            # buckets fixed across the first post-restore iteration. PyTorch 2.8
+            # otherwise rebuilds them after step one, changing FP32 summation order.
+            ddp_find_unused_parameters=tiny and world > 1,
             average_tokens_across_devices=True,
             assistant_only_loss=True,
             packing=False,

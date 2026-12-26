@@ -49,10 +49,12 @@ def test_gateway(monkeypatch, cfg, tmp_path):
         "--no-requeue",
         "--exclusive",
         "--gpus-per-node=h100:8",
+        "--cpus-per-task=16",
         "--export=NIL",
     }.issubset(cmd)
     assert cmd[cmd.index("--time") + 1] == "60"
     assert "--nproc-per-node=8" in script and "SFT_TOKEN" not in script
+    assert "--cpus-per-task=16" in script and "OMP_NUM_THREADS=2" in script
     subprocess.run(["bash", "-n"], input=script, text=True, check=True)
     commands = []
 
@@ -153,3 +155,25 @@ def test_rendered_script_imports_no_service_secrets(tmp_path):
     assert "HF_HUB_OFFLINE=1" in script
     assert "SFT_DATABASE" not in script and "SFT_TOKEN" not in script
     assert "SLURM_JOB_END_TIME" in script
+
+
+@pytest.mark.parametrize(
+    "record,expected",
+    [
+        ("CANCELLED by 65534|0|", State("cancelled", 0)),
+        ("COMPLETED|80|cpu=16,mem=937G,node=1,gres/gpu=8,gres/gpu:h100=8", State("completed", 80)),
+        ("NODE_FAIL|30|cpu=16,gres/gpu:h100=8", State("infra", 30)),
+        ("COMPLETING|42|cpu=16,gres/gpu=8", State("pending_accounting", 41)),
+    ],
+)
+def test_slurmdbd_allocation_records(cfg, monkeypatch, record, expected):
+    a = Attempt(id="at_123", scheduler_id="1", elapsed=41)
+
+    def account(*args):
+        if args[0] == "squeue":
+            return ""
+        assert args[:4] == ("sacct", "-X", "-D", "-n")
+        return "1|sft-at_123|" + record
+
+    monkeypatch.setattr(sched, "command", account)
+    assert Slurm(cfg).status(a, None) == expected

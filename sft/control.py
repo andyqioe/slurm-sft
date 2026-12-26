@@ -130,6 +130,8 @@ class Controller:
             j = s.scalar(select(Job).filter_by(id=id_).with_for_update())
             if not j:
                 return True
+            if (j.price == 0) != self.cfg.local:
+                raise RuntimeError("Refusing to switch billing profiles on an existing job")
             work = j.path(self.cfg)
             if j.status in TERMINAL:
                 if not j.cleaned:
@@ -150,6 +152,7 @@ class Controller:
                     if (
                         meta["base_model_id"] != j.spec["base_model"]
                         or meta["base_model_revision"] != j.revision
+                        or meta["test_only"] is not self.cfg.local
                     ):
                         raise ValueError("Wrong base model")
                 except (OSError, KeyError, ValueError):

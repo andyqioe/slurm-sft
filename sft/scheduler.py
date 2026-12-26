@@ -11,6 +11,9 @@ from pathlib import Path
 from sft.config import GPUS
 from sft.storage import read_json
 
+THREADS_PER_RANK = 2
+CPUS_PER_LAUNCHER = GPUS * THREADS_PER_RANK
+
 
 @dataclass(frozen=True)
 class State:
@@ -40,7 +43,7 @@ umask 077
 export PATH=/usr/local/bin:/usr/bin:/bin
 export SLURM_EXPORT_ENV=ALL
 export HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 TOKENIZERS_PARALLELISM=false
-export OMP_NUM_THREADS=2
+export OMP_NUM_THREADS={THREADS_PER_RANK}
 export HOME=/run/slurm-sft/"${{SLURM_JOB_ID}}"
 test -d "$HOME" && test -O "$HOME" || exit 77
 export HF_HOME="$HOME/hf-cache" XDG_CACHE_HOME="$HOME/cache" TMPDIR="$HOME/tmp"
@@ -48,7 +51,7 @@ export AWS_SHARED_CREDENTIALS_FILE="$HOME/credentials"
 export AWS_EC2_METADATA_DISABLED=true
 mkdir -p "$HF_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
 : "${{SLURM_JOB_END_TIME:?Slurm allocation end time required}}"
-exec srun --nodes=1 --ntasks=1 --kill-on-bad-exit=1 {python} -m torch.distributed.run --standalone --nproc-per-node={GPUS} -m sft.train {folder}
+exec srun --nodes=1 --ntasks=1 --cpus-per-task={CPUS_PER_LAUNCHER} --kill-on-bad-exit=1 {python} -m torch.distributed.run --standalone --nproc-per-node={GPUS} -m sft.train {folder}
 """
 
 
@@ -84,7 +87,8 @@ class Slurm:
                 "--mem=0",
                 "--nodes=1",
                 "--ntasks-per-node=1",
-                "--gpus-per-node=h100:8",
+                f"--cpus-per-task={CPUS_PER_LAUNCHER}",
+                f"--gpus-per-node=h100:{GPUS}",
                 "--time",
                 str(attempt.wall_seconds // 60),
                 "--chdir",

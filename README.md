@@ -41,6 +41,7 @@ into a directory named `adapter` to try the loading example below.
 
 ```bash
 python scripts/smoke.py --snapshot "$SNAPSHOT" --archive var/demo.zip
+HF_HUB_OFFLINE=1 OMP_NUM_THREADS=4 python scripts/qwen_check.py "$SNAPSHOT" --archive var/demo.zip
 ```
 
 ## Keep a local service running
@@ -146,6 +147,7 @@ model.set_adapter("customer")
 model.eval()
 ```
 
+The service and CLI validate the type, shape and name of each LoRA matrix.
 The archive contains `adapter_model.safetensors`, `adapter_config.json`,
 `manifest.json`, `evaluation.json`, `checksums.sha256` and a model card.
 The trainer checks reload logits and short generation on a fresh base model

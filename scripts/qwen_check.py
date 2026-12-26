@@ -1,7 +1,7 @@
-"""One real 7B CPU optimizer step and clean adapter reload with bounded memory.
+"""Check a downloaded LoRA on the pinned 7B model or train one offline CPU step.
 
-This test loads the approved snapshot twice, sequentially. It never submits an
-allocation or publishes anything. Use slow local SSD-backed memory mapping if needed.
+No Slurm allocation or Hub write is performed. The one-step test loads the
+snapshot twice, sequentially. The download check uses one fresh base model.
 """
 
 import argparse
@@ -18,10 +18,10 @@ from transformers import set_seed
 from trl import SFTConfig, SFTTrainer
 
 from sft.artifacts import export, pack, verify
-from sft.config import QWEN, REVISION, Adapter
+from sft.config import QWEN, REVISION, Adapter, sha
 from sft.control import runtime_versions
 from sft.data import encode
-from sft.models import tokenizer
+from sft.models import tokenizer, verify_weights
 from sft.train import adapter_config, base, trainable_count
 
 
@@ -68,13 +68,63 @@ def step(path, tok, root, row):
     ids = torch.tensor([row["input_ids"]])
     with torch.no_grad():
         out = model(input_ids=ids, use_cache=False).logits[0, -1].float().clone()
-    spec = {"model": QWEN, "revision": REVISION, "versions": runtime_versions(), "local": False}
+    spec = {"model": QWEN, "revision": REVISION, "versions": runtime_versions(), "local": True}
     export(model, root / "adapter", spec, {"smoke_loss": result.training_loss}, params)
     print("saved optimizer step, loss", result.training_loss, flush=True)
     return out
 
 
-def check(path):
+@torch.inference_mode()
+def check_download(path, archive):
+    data = archive.read_bytes()
+    files = verify(data)
+    manifest = json.loads(files["manifest.json"])
+    if (manifest["base_model_id"], manifest["base_model_revision"]) != (QWEN, REVISION):
+        raise ValueError("Expected the pinned 7B adapter")
+    tok = tokenizer(path)
+    prompt = tok.apply_chat_template(
+        [{"role": "user", "content": "Where can I download a receipt?"}],
+        tokenize=True,
+        add_generation_prompt=True,
+        return_tensors="pt",
+    )
+    model = base(path, False, "cpu").eval()
+    original = model(input_ids=prompt).logits[:, -1].float().clone()
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in ("adapter_config.json", "adapter_model.safetensors"):
+            (Path(tmp) / name).write_bytes(files[name])
+        model.load_adapter(tmp, adapter_name="customer")
+        model.set_adapter("customer")
+        model.eval()
+        adapted = model(input_ids=prompt).logits[:, -1].float()
+        if not torch.isfinite(adapted).all():
+            raise ValueError("Non-finite adapter logits")
+        generated = model.generate(
+            input_ids=prompt,
+            attention_mask=torch.ones_like(prompt),
+            max_new_tokens=4,
+            do_sample=False,
+            pad_token_id=tok.pad_token_id,
+        )
+        if generated.shape[-1] <= prompt.shape[-1]:
+            raise ValueError("Generation failed")
+    print(
+        json.dumps(
+            {
+                "archive_sha256": sha(data),
+                "test_only": manifest["test_only"],
+                "max_logit_change_from_base": (adapted - original).abs().max().item(),
+                "generated_tokens": generated.shape[-1] - prompt.shape[-1],
+                "load_adapter": "passed",
+            }
+        )
+    )
+
+
+def check(path, archive=None):
+    verify_weights(path)
+    if archive is not None:
+        return check_download(path, archive)
     set_seed(42)
     tok = tokenizer(path)
     row = encode(
@@ -106,4 +156,8 @@ if __name__ == "__main__":
     os.environ["TOKENIZERS_PARALLELISM"] = "false"
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", type=Path)
-    check(parser.parse_args().snapshot)
+    parser.add_argument(
+        "--archive", type=Path, help="Check a downloaded service ZIP without training"
+    )
+    args = parser.parse_args()
+    check(args.snapshot, args.archive)

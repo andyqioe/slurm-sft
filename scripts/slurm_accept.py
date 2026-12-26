@@ -57,8 +57,10 @@ def run(customer, args):
         if state in ("expired", "cancelled", "failed"):
             raise RuntimeError(info)
         if state == "paused":
-            if info["reason"] != "manual" or resumed:
-                raise RuntimeError("Job paused. No budget increase is automatic.")
+            if not requested or info["reason"] != "manual" or resumed:
+                raise RuntimeError(
+                    "Job paused. Only this script's own manual pause can auto-resume."
+                )
             api.post(url + "/resume", json={}).raise_for_status()
             resumed = True
         elif args.pause and not requested and state == "training" and info["step"] > 0:
@@ -67,6 +69,7 @@ def run(customer, args):
         time.sleep(3)
     metrics = api.get(url + "/metrics").raise_for_status().json()
     usage = info["billing"]
+    assert not usage["simulated"] and usage["rate_usd_micros"] > 0
     assert 0 < usage["gpu_seconds"] <= quote["max_gpu_seconds"]
     assert sum(e["gpu_seconds"] for e in metrics["ledger"]) == usage["gpu_seconds"]
     assert usage["cost_usd_micros"] <= quote["max_usd_micros"]

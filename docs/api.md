@@ -6,7 +6,7 @@ request shapes return 422. State conflicts return 409.
 
 | Method and path | Request or result |
 | --- | --- |
-| `GET /v1/models` | Active model, immutable revision, rate and profile |
+| `GET /v1/models` | Active model, immutable revision, license, export rights, rate and profile |
 | `POST /v1/datasets` | Get an ID, PUT URL, maximum size and upload headers |
 | `PUT /v1/datasets/{id}/content` | Local raw JSONL upload only |
 | `POST /v1/datasets/{id}/complete` | Freeze validated content, counts and assistant masks |
@@ -29,6 +29,16 @@ processed data. The example in `examples/job.json` gives the full submission
 shape. Use separate ready dataset IDs, then use the exact same request body
 for estimation and submission. Replaying a key returns its existing job.
 Using that key for a different specification fails.
+
+## Catalog and delivery
+
+`GET /v1/models` returns the curated model revision, an immutable license link
+and explicit `exports` flags. Qwen2.5-7B-Instruct is approved for
+`adapter_download` and customer-initiated `private_hub` delivery in the
+production profile. Both CPU profiles disable Hub publishing. No profile
+allows `full_weights`. Only the pinned Qwen revision is accepted in
+production. Provisioning checks the Apache 2.0 license and weight digests.
+Review the license and data rights before approving any additional revision.
 
 ## Lifecycle
 

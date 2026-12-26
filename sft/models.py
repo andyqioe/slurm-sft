@@ -86,8 +86,10 @@ def tiny_model(path):
     model.save_pretrained(path, safe_serialization=True)
 
 
-# LFS object IDs published for REVISION. Validate before admitting a new snapshot.
+# SHA-256 of the pinned license, generation settings, tensor index and published LFS shards.
 WEIGHT_DIGESTS = {
+    "LICENSE": "832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e",
+    "generation_config.json": "3a8f9087e486054c8a4a08dae2e5a3ba62e23da212b5b8c08bc42cb983c3459f",
     "model.safetensors.index.json": "624bf7c47cd12468fdc16e38a47cf4f19e0415b859a223ba3c027eed2f0e1028",
     "model-00001-of-00004.safetensors": "a1333e6293854747c481288ea83b348226af178dd565c49b6f9495ba1966aba7",
     "model-00002-of-00004.safetensors": "f5d25a2772cb825164a2a2c0fb6d51a87e282abf21e4dd75bc5cfb3cd0ea6185",
@@ -97,7 +99,12 @@ WEIGHT_DIGESTS = {
 
 
 def verify_weights(path):
+    if (path / "model.safetensors").exists():
+        # Transformers would prefer this unverified file over the approved sharded snapshot.
+        raise ValueError("Unexpected standalone model file")
     for name, digest in WEIGHT_DIGESTS.items():
+        if not (path / name).is_file():
+            raise ValueError(f"Cannot verify Qwen checksum for missing {name}")
         with (path / name).open("rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest() != digest:
                 raise ValueError(f"Qwen checksum mismatch in {name}")
