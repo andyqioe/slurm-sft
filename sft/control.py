@@ -120,11 +120,10 @@ class Controller:
             j.step = result["step"]
             j.metrics = result["metrics"]
             j.export_attempt = a.id
-        # Local checkpoint copies and short-lived credentials never need to survive settlement.
-        for folder in ("restore", "checkpoints", "hf-cache", "tmp"):
+        # Durable checkpoints and the node epilog own recovery and scratch cleanup.
+        for folder in ("restore", "checkpoints", "hf"):
             if (path / folder).is_dir():
                 shutil.rmtree(path / folder)
-        (path / "credentials").unlink(missing_ok=True)
 
     def advance(self, id_):
         with self.db.session(write=True) as s:
@@ -231,7 +230,9 @@ class Controller:
                 return False
             if j.status in {"cancelling", "pausing"}:
                 cancel = j.status == "cancelling"
-                write_json(path / "control.json", {"action": "cancel" if cancel else "pause"})
+                request = {"action": "cancel" if cancel else "pause"}
+                if read_json(path / "control.json") != request:
+                    write_json(path / "control.json", request)
                 if cancel or state.phase in {"held", "queued"}:
                     self.gateway.cancel(a)
             elif state.phase == "running":

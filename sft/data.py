@@ -77,6 +77,7 @@ def encode(tok, messages):
 def process(data: bytes, tok):
     rows = bytearray()
     seen = set()
+    prompt_ids = set()
     stats = {"rows": 0, "tokens": 0, "supervised_tokens": 0, "longest": 0}
     for n, line in enumerate(data.splitlines(), 1):
         if not line.strip():
@@ -94,6 +95,8 @@ def process(data: bytes, tok):
         except (UnicodeError, ValueError, TypeError, RecursionError) as e:
             raise ValueError(f"Invalid, duplicate or oversized conversation at line {n}") from e
         seen.add(digest)
+        # Different target answers to the same held-out prompt are still leakage.
+        prompt_ids.add(sha(canonical(row["messages"][:-1])))
         rows.extend(canonical(row) + b"\n")
         stats["rows"] += 1
         stats["tokens"] += len(row["input_ids"])
@@ -101,4 +104,4 @@ def process(data: bytes, tok):
         stats["longest"] = max(stats["longest"], len(row["input_ids"]))
     if not seen:
         raise ValueError("Empty dataset")
-    return bytes(rows), sorted(seen), stats
+    return bytes(rows), sorted(seen | prompt_ids), stats

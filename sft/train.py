@@ -58,6 +58,20 @@ def trainable_count(model):
     return sum(p.numel() for _, p in trainable)
 
 
+class AdapterTrainer(SFTTrainer):
+    def _load_optimizer_and_scheduler(self, checkpoint):
+        # Transformers 4.57 maps distributed optimizer state to args.device.
+        # PyTorch accepts 'cpu' but cannot deserialize to an indexed 'cpu:0'.
+        if not (checkpoint and self.args.use_cpu and self.args.world_size > 1):
+            return super()._load_optimizer_and_scheduler(checkpoint)
+        for component, filename in [
+            (self.optimizer, "optimizer.pt"),
+            (self.lr_scheduler, "scheduler.pt"),
+        ]:
+            state = torch.load(Path(checkpoint) / filename, map_location="cpu", weights_only=True)
+            component.load_state_dict(state)
+
+
 class Persistence(TrainerCallback):
     def __init__(self, path, spec, deadline, device):
         self.path = path
@@ -265,7 +279,7 @@ def run(path):
             optim="adamw_torch",
             dataloader_pin_memory=not local,
         )
-        trainer = SFTTrainer(
+        trainer = AdapterTrainer(
             model=base(mpath, local, device),
             args=cfg,
             peft_config=adapter_config(spec["adapter"]),

@@ -1,7 +1,8 @@
 """Immutable model provisioning. This is the only code that downloads base weights."""
 
+import fcntl
+import hashlib
 import os
-import tempfile
 from pathlib import Path
 
 from sft.config import QWEN, REVISION, Settings, sha
@@ -85,7 +86,31 @@ def tiny_model(path):
     model.save_pretrained(path, safe_serialization=True)
 
 
+# LFS object IDs published for REVISION. Validate before admitting a new snapshot.
+WEIGHT_DIGESTS = {
+    "model.safetensors.index.json": "624bf7c47cd12468fdc16e38a47cf4f19e0415b859a223ba3c027eed2f0e1028",
+    "model-00001-of-00004.safetensors": "a1333e6293854747c481288ea83b348226af178dd565c49b6f9495ba1966aba7",
+    "model-00002-of-00004.safetensors": "f5d25a2772cb825164a2a2c0fb6d51a87e282abf21e4dd75bc5cfb3cd0ea6185",
+    "model-00003-of-00004.safetensors": "8efdec4c1bc12317ae1a38dc42b595ce777738a64deea3fcb8a0a91381bcdfd5",
+    "model-00004-of-00004.safetensors": "1a72d403cdf0c1ec3cb7f289f17b394a01e64394c2e9b3c0f94dbce3faf879bd",
+}
+
+
+def verify_weights(path):
+    for name, digest in WEIGHT_DIGESTS.items():
+        with (path / name).open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() != digest:
+                raise ValueError(f"Qwen checksum mismatch in {name}")
+
+
 def provision(cfg: Settings):
+    cfg.model_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (cfg.model_path.parent / ".provision.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        _provision(cfg)
+
+
+def _provision(cfg):
     from huggingface_hub import snapshot_download
 
     dest = cfg.model_path
@@ -94,22 +119,21 @@ def provision(cfg: Settings):
         if read_json(dest / "READY.json") != expected:
             raise ValueError("Incomplete model cache")
         tokenizer(dest, cfg.local)
+        if not cfg.local:
+            verify_weights(dest)
         return
-    dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
-        stage = Path(tmp) / "model"
-        if cfg.local:
-            tiny_model(stage)
-        else:
-            snapshot_download(
-                repo_id=QWEN,
-                revision=REVISION,
-                local_dir=stage,
-                allow_patterns=["*.json", "*.safetensors", "merges.txt", "LICENSE"],
-            )
-            index = read_json(stage / "model.safetensors.index.json")
-            if not all((stage / file).is_file() for file in set(index["weight_map"].values())):
-                raise ValueError("Incomplete Qwen model")
-        tokenizer(stage, cfg.local)
-        write_json(stage / "READY.json", expected)
-        os.rename(stage, dest)
+    # A stable staging path permits the Hub client to resume interrupted downloads.
+    stage = dest.with_suffix(".partial")
+    if cfg.local:
+        tiny_model(stage)
+    else:
+        snapshot_download(
+            repo_id=QWEN,
+            revision=REVISION,
+            local_dir=stage,
+            allow_patterns=["*.json", "*.safetensors", "merges.txt", "LICENSE"],
+        )
+        verify_weights(stage)
+    tokenizer(stage, cfg.local)
+    write_json(stage / "READY.json", expected)
+    os.rename(stage, dest)

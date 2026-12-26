@@ -113,3 +113,11 @@ def test_real_qwen_tokenization():
             adapter_config(Adapter().model_dump()),
         )
         assert trainable_count(model) == 20_185_088
+
+
+def test_corrupt_base_rejected_before_loading(tmp_path):
+    from sft.models import verify_weights
+
+    (tmp_path / "model.safetensors.index.json").write_text("{}")
+    with pytest.raises(ValueError, match="checksum"):
+        verify_weights(tmp_path)

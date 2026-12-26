@@ -145,3 +145,11 @@ def test_settlement_credits_and_budget_pause(cfg, client, spec):
     assert client.get(url).json()["billing"]["gpu_seconds"] <= 10800
     ledger = client.get(url + "/metrics").json()["ledger"]
     assert [e["gpu_seconds"] for e in ledger] == [480, -480, 6320, 4320]
+
+
+def test_rendered_script_imports_no_service_secrets(tmp_path):
+    script = sched.batch_script(tmp_path)
+    assert "HOME=/run/slurm-sft/" in script
+    assert "HF_HUB_OFFLINE=1" in script
+    assert "SFT_DATABASE" not in script and "SFT_TOKEN" not in script
+    assert "SLURM_JOB_END_TIME" in script

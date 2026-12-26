@@ -115,3 +115,18 @@ def test_bad_tokens(cfg):
         replace(cfg, tokens={"bad/name": "not a digest"})
     with pytest.raises(RuntimeError):
         create_app(replace(cfg, tokens={}))
+
+
+def test_split_leakage_with_new_target(client, spec):
+    from conftest import upload
+
+    variant = (
+        Path("examples/train.jsonl")
+        .read_bytes()
+        .splitlines()[0]
+        .replace(b"Open your account and choose Order history.", b"Look on your profile page.")
+    )
+    validation = upload(client, variant)
+    response = client.post(JOBS, json={**spec, "validation_dataset": validation})
+    assert response.status_code == 422
+    assert "overlapping" in response.json()["detail"]

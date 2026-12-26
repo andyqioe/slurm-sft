@@ -41,11 +41,12 @@ export PATH=/usr/local/bin:/usr/bin:/bin
 export SLURM_EXPORT_ENV=ALL
 export HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 TOKENIZERS_PARALLELISM=false
 export OMP_NUM_THREADS=2
-export HF_HOME={folder}/hf-cache
-export TMPDIR={folder}/tmp
-export AWS_SHARED_CREDENTIALS_FILE={folder}/credentials
+export HOME=/run/slurm-sft/"${{SLURM_JOB_ID}}"
+test -d "$HOME" && test -O "$HOME" || exit 77
+export HF_HOME="$HOME/hf-cache" XDG_CACHE_HOME="$HOME/cache" TMPDIR="$HOME/tmp"
+export AWS_SHARED_CREDENTIALS_FILE="$HOME/credentials"
 export AWS_EC2_METADATA_DISABLED=true
-mkdir -p "$HF_HOME" "$TMPDIR"
+mkdir -p "$HF_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
 : "${{SLURM_JOB_END_TIME:?Slurm allocation end time required}}"
 exec srun --nodes=1 --ntasks=1 --kill-on-bad-exit=1 {python} -m torch.distributed.run --standalone --nproc-per-node={GPUS} -m sft.train {folder}
 """

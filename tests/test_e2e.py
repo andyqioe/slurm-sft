@@ -1,7 +1,10 @@
 import json
+import os
 import time
+from dataclasses import replace
 
 import pytest
+from conftest import upload
 from safetensors.torch import load
 
 from sft.artifacts import verify
@@ -32,7 +35,23 @@ def drive(c, client, url, stop, timeout=150):
 
 
 @pytest.mark.integration
-def test_real_training_resume_and_download(cfg, client, spec):
+@pytest.mark.parametrize("ranks", [1, int(os.getenv("SFT_TEST_RANKS", "2"))])
+def test_real_training_resume_and_download(cfg, client, spec, ranks):
+    cfg = replace(cfg, local_world=ranks)
+    # Run enough optimizer steps to observe and interrupt training even on fast CPUs.
+    rows = [
+        json.dumps(
+            {
+                "messages": [
+                    {"role": "user", "content": f"Query {i}"},
+                    {"role": "assistant", "content": f"Response {i}."},
+                ]
+            }
+        )
+        for i in range(64 * ranks)
+    ]
+    spec["training_dataset"] = upload(client, "\n".join(rows).encode())
+    spec["training"]["epochs"] = 2
     c = Controller(cfg)
     estimate = client.post("/v1/fine-tuning/estimates", json=spec).json()
     assert estimate["simulated"] and estimate["tokens"] > 0
@@ -40,14 +59,16 @@ def test_real_training_resume_and_download(cfg, client, spec):
     running = drive(c, client, url, lambda v: v["status"] == "training" and v["step"] > 0)
     assert client.post(url + "/pause").status_code == 202
     paused = drive(c, client, url, lambda v: v["status"] == "paused")
-    assert paused["step"] >= running["step"] and paused["step"] < 16
+    assert paused["step"] >= running["step"] and paused["step"] < 128
     assert paused["billing"]["gpu_seconds"] > 0
-    assert c.store.keys("tenants/alice/jobs/")
+    keys = c.store.keys("tenants/alice/jobs/")
+    assert sum("/rng_state" in k for k in keys) == ranks
+    assert sum(k.endswith("/COMMITTED") for k in keys) == 1
     assert client.get(url, headers=BOB).status_code == 404
     assert client.post(url + "/resume", json={}).status_code == 202
     c = Controller(cfg)
     final = drive(c, client, url, lambda v: v["status"] == "succeeded")
-    assert final["step"] == 16
+    assert final["step"] == 128
     assert final["billing"]["gpu_seconds"] > paused["billing"]["gpu_seconds"]
     assert final["billing"]["cost_usd_micros"] == 0
     stats = client.get(url + "/metrics").json()
