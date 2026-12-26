@@ -17,7 +17,7 @@ from trl import SFTConfig, SFTTrainer
 
 from sft.artifacts import export
 from sft.checkpoints import Checkpoints
-from sft.config import GPUS, GUARD, TARGETS, sha
+from sft.config import GPUS, GUARD, TARGETS, TINY, sha
 from sft.models import tokenizer
 from sft.storage import read_json, write_json
 
@@ -27,13 +27,13 @@ def barrier():
         dist.barrier()
 
 
-def base(path, local, device):
+def base(path, tiny, device):
     model = AutoModelForCausalLM.from_pretrained(
         path,
         local_files_only=True,
         trust_remote_code=False,
         use_safetensors=True,
-        dtype=torch.float32 if local else torch.bfloat16,
+        dtype=torch.float32 if tiny else torch.bfloat16,
         attn_implementation="sdpa",
     )
     model.config.use_cache = False
@@ -183,12 +183,12 @@ def reload_check(model, tok, path, spec, device):
     )
     ids = torch.tensor([prompt], device=device)
     before = model.eval()(input_ids=ids, use_cache=False).logits[:, -1].float()
-    clean = base(spec["model_path"], spec["local"], device)
+    clean = base(spec["model_path"], spec["model"] == TINY, device)
     clean.load_adapter(str(path), adapter_name="customer")
     clean.set_adapter("customer")
     clean.eval()
     after = clean(input_ids=ids, use_cache=False).logits[:, -1].float()
-    tol = 1e-5 if spec["local"] else 0.05
+    tol = 1e-5 if spec["model"] == TINY else 0.05
     torch.testing.assert_close(before, after, atol=tol, rtol=tol)
     generated = clean.generate(
         input_ids=ids,
@@ -204,6 +204,7 @@ def reload_check(model, tok, path, spec, device):
 def run(path):
     spec = read_json(path / "run.json")
     local = spec["local"]
+    tiny = spec["model"] == TINY
     world = int(os.environ.get("WORLD_SIZE", "1"))
     rank = int(os.environ.get("RANK", "0"))
     init_time = read_json(path / "launched.json", {}).get("start", time.time())
@@ -240,7 +241,7 @@ def run(path):
     scores = {}
     if cb.check() < 2:
         mpath = Path(spec["model_path"])
-        tok = tokenizer(mpath, local)
+        tok = tokenizer(mpath, tiny)
         inputs = {}
         for split, digest in spec["hashes"].items():
             data = (path.parent / "input" / f"{split}.jsonl").read_bytes()
@@ -251,14 +252,14 @@ def run(path):
         cfg = SFTConfig(
             output_dir=str(path / "checkpoints"),
             use_cpu=local,
-            bf16=not local,
+            bf16=not tiny,
             fp16=False,
             num_train_epochs=options["epochs"],
             max_length=options["max_sequence_length"],
             per_device_train_batch_size=1 if local else 2,
             gradient_accumulation_steps=1 if local else 8,
             learning_rate=options["learning_rate"],
-            gradient_checkpointing=not local,
+            gradient_checkpointing=not tiny,
             gradient_checkpointing_kwargs={"use_reentrant": False},
             seed=42,
             data_seed=42,
@@ -280,7 +281,7 @@ def run(path):
             dataloader_pin_memory=not local,
         )
         trainer = AdapterTrainer(
-            model=base(mpath, local, device),
+            model=base(mpath, tiny, device),
             args=cfg,
             peft_config=adapter_config(spec["adapter"]),
             train_dataset=inputs["train"],
@@ -289,7 +290,7 @@ def run(path):
         )
         model = trainer.model
         params = trainable_count(model)
-        if not local and params != 630784 * spec["adapter"]["rank"]:
+        if not tiny and params != 630784 * spec["adapter"]["rank"]:
             raise ValueError("Unexpected trainable parameter count")
         finished = resume and cb.step >= read_json(resume / "trainer_state.json")["max_steps"]
         if finished:

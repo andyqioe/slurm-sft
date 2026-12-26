@@ -162,6 +162,7 @@ class Local:
 
     def __init__(self, cfg):
         self.children = {}
+        self.threads = "1" if cfg.tiny else "4"
 
     def submit(self, attempt, path):
         return attempt.id
@@ -188,8 +189,8 @@ class Local:
             }
         }
         env.update(
-            OMP_NUM_THREADS="1",
-            MKL_NUM_THREADS="1",
+            OMP_NUM_THREADS=self.threads,
+            MKL_NUM_THREADS=self.threads,
             HF_HUB_OFFLINE="1",
             HF_HOME=str(path / "hf"),
             TOKENIZERS_PARALLELISM="false",

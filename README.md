@@ -8,10 +8,12 @@ The production profile schedules **one exclusive eight-H100 node per job**.
 | Profile | Training | Control and storage | Billing |
 | --- | --- | --- | --- |
 | `local` | Offline two-layer Qwen2, CPU, 1–8 Gloo ranks | SQLite and files by default | Simulated allocation seconds, zero cost |
+| `qwen-cpu` | Pinned Qwen 7B, one BF16 CPU process | Same as `local`, optional service stack | Simulated allocation seconds, zero cost |
 | `slurm` | Pinned Qwen 7B, eight BF16 replicas, NCCL DDP | PostgreSQL, Temporal, S3 and shared scratch | Eight GPU-seconds per allocation second at a pinned rate |
 
-The local profile has a distinct model identity. A local adapter cannot be
-loaded into the production model or published by the CLI.
+Both CPU profiles mark exports as test-only and disable publishing. The
+`local` profile has its own model identity. Use `qwen-cpu` to verify real
+Qwen adapter compatibility without allocating a GPU.
 
 ## Run a complete CPU test
 
@@ -31,6 +33,15 @@ job, verifies evaluation and the usage ledger, downloads the adapter through the
 customer CLI and checks cleanup. It exits after the test. Use `--ranks 8` to
 exercise all eight processes on a machine with enough memory. No Hub login,
 cluster or model download is needed for these tests.
+
+With a [verified 7B snapshot](docs/verification.md#check-the-real-model-on-cpu)
+on a BF16-capable CPU, the following command exercises the complete service
+and keeps a test adapter. The ZIP contains six portable files. Extract them
+into a directory named `adapter` to try the loading example below.
+
+```bash
+python scripts/smoke.py --snapshot "$SNAPSHOT" --archive var/demo.zip
+```
 
 ## Keep a local service running
 

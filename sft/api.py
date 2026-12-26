@@ -40,7 +40,7 @@ def create_app(cfg: Settings | None = None):
 
     @cache
     def get_tokenizer():
-        return tokenizer(cfg.model_path, cfg.local)
+        return tokenizer(cfg.model_path, cfg.tiny)
 
     def auth(authorization: str = Header("")):
         prefix, _, value = authorization.partition(" ")

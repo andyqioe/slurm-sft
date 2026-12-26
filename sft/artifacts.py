@@ -32,6 +32,12 @@ def export(model, path: Path, spec: dict, scores: dict, params: int):
     )
     model_id = spec["model"]
     revision = spec["revision"]
+    notice = (
+        "**Test artifact.** This adapter exercises the training pipeline on CPU. "
+        "It is for compatibility checks only.\n\n"
+        if spec["local"]
+        else ""
+    )
     card = f"""---
 base_model: {model_id}
 library_name: peft
@@ -40,7 +46,7 @@ tags: [lora, peft]
 ---
 # LoRA adapter for {model_id}
 
-Use Transformers and PEFT with the pinned base model and tokenizer at revision
+{notice}Use Transformers and PEFT with the pinned base model and tokenizer at revision
 `{revision}`. See manifest.json for the training runtime and evaluation.json
 for validation metrics. This package contains adapter weights only.
 Respect the base model license and your data use obligations.

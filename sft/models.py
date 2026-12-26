@@ -118,13 +118,13 @@ def _provision(cfg):
     if dest.exists():
         if read_json(dest / "READY.json") != expected:
             raise ValueError("Incomplete model cache")
-        tokenizer(dest, cfg.local)
-        if not cfg.local:
+        tokenizer(dest, cfg.tiny)
+        if not cfg.tiny:
             verify_weights(dest)
         return
     # A stable staging path permits the Hub client to resume interrupted downloads.
     stage = dest.with_suffix(".partial")
-    if cfg.local:
+    if cfg.tiny:
         tiny_model(stage)
     else:
         snapshot_download(
@@ -134,6 +134,6 @@ def _provision(cfg):
             allow_patterns=["*.json", "*.safetensors", "merges.txt", "LICENSE"],
         )
         verify_weights(stage)
-    tokenizer(stage, cfg.local)
+    tokenizer(stage, cfg.tiny)
     write_json(stage / "READY.json", expected)
     os.rename(stage, dest)

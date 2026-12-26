@@ -121,3 +121,20 @@ def test_corrupt_base_rejected_before_loading(tmp_path):
     (tmp_path / "model.safetensors.index.json").write_text("{}")
     with pytest.raises(ValueError, match="checksum"):
         verify_weights(tmp_path)
+
+
+def test_full_cpu_profile_cannot_bill_or_request_a_cluster(tmp_path):
+    from dataclasses import replace
+
+    from sft.config import QWEN, REVISION, Settings
+    from sft.control import Controller
+    from sft.scheduler import Local
+
+    profile = Settings(tmp_path, "sqlite://", {}, backend="qwen-cpu")
+    assert profile.local and not profile.tiny
+    assert (profile.model, profile.revision) == (QWEN, REVISION)
+    assert isinstance(Controller(profile).gateway, Local)
+    with pytest.raises(ValueError, match="must be free"):
+        replace(profile, gpu_price_micros=1)
+    with pytest.raises(ValueError, match="one rank"):
+        replace(profile, local_world=8)

@@ -75,6 +75,24 @@ nonzero LoRA update, checks the 20,185,088 trainable parameters, exports to a
 temporary directory, frees the original model and uses Transformers
 `load_adapter()` on a fresh base. The temporary adapter is discarded.
 
+To exercise the full API, worker, evaluation and private download with the
+same snapshot, run the following command on a BF16-capable CPU.
+
+```bash
+python scripts/smoke.py --snapshot "$SNAPSHOT" --archive var/qwen-test.zip
+```
+
+The `qwen-cpu` test uses the pinned model, eight example conversations,
+one rank, one epoch and one example per step. It starts with a simulated
+0.4 GPU-hour cap. If the save margin is reached, the test observes the
+budget pause and raises the simulated total to 4 GPU-hours to finish the
+job. Fast machines may complete the fixture without pausing. Check the
+printed step and ledger. The test checks that API metrics match the
+downloaded evaluation, that ledger entries reconcile, and that the
+recovery data is removed. Add `--services` to use the loopback test stack.
+The optional `--archive` path must be new. The CLI blocks publishing this
+test artifact. The example dataset is too small for quality conclusions.
+
 ## Slurm hardware acceptance
 
 Install the [operator prerequisites](operations.md), check the partition,

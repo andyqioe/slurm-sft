@@ -93,15 +93,19 @@ class Settings:
 
     @property
     def local(self):
+        return self.backend in ("local", "qwen-cpu")
+
+    @property
+    def tiny(self):
         return self.backend == "local"
 
     @property
     def model(self):
-        return TINY if self.local else QWEN
+        return TINY if self.tiny else QWEN
 
     @property
     def revision(self):
-        return "tiny-v1" if self.local else REVISION
+        return "tiny-v1" if self.tiny else REVISION
 
     @property
     def model_path(self):
@@ -116,8 +120,8 @@ class Settings:
         }
 
     def __post_init__(self):
-        if self.backend not in ("local", "slurm") or not self.root.is_absolute():
-            raise ValueError("Use an absolute SFT_ROOT and local or slurm backend")
+        if self.backend not in ("local", "qwen-cpu", "slurm") or not self.root.is_absolute():
+            raise ValueError("Use an absolute SFT_ROOT and local, qwen-cpu or slurm backend")
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", self.partition):
             raise ValueError("Invalid Slurm partition")
         if self.local_world not in (1, 2, 4, 8) or not 3 <= self.wall_minutes <= 10080:
@@ -126,6 +130,8 @@ class Settings:
             raise ValueError("GPU price outside supported range")
         if self.gpu_price_micros < 0 or self.tokens_per_second < 0 or self.checkpoint_seconds < 1:
             raise ValueError("Invalid price, throughput or checkpoint interval")
+        if self.backend == "qwen-cpu" and self.local_world != 1:
+            raise ValueError("The full-model CPU smoke test requires one rank")
         if self.local and self.gpu_price_micros:
             raise ValueError("Local smoke tests must be free")
         if not self.local and (

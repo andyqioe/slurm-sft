@@ -16,7 +16,7 @@ from pathlib import Path
 import httpx
 
 from sft.cli import Customer
-from sft.config import TINY, sha
+from sft.config import QWEN, REVISION, TINY, sha
 
 
 def stop(proc):
@@ -29,13 +29,16 @@ def stop(proc):
             proc.wait()
 
 
-def run(root, services, ranks):
+def run(root, services, ranks, snapshot, archive=None):
+    if archive and archive.exists():
+        raise FileExistsError(f"Refusing to overwrite {archive}")
+    model_id = QWEN if snapshot else TINY
     token = secrets.token_hex(24)
     env = {
         k: v for k, v in os.environ.items() if not k.startswith(("SFT_", "AWS_", "HF_", "MLFLOW_"))
     }
     env.update(
-        SFT_BACKEND="local",
+        SFT_BACKEND="qwen-cpu" if snapshot else "local",
         SFT_LOCAL_WORLD=str(ranks),
         SFT_ROOT=str(root),
         HF_HUB_OFFLINE="1",
@@ -68,7 +71,17 @@ def run(root, services, ranks):
         )
         s3.create_bucket(Bucket=bucket)
     python = sys.executable
-    subprocess.run([python, "-m", "sft.cli", "init"], env=env, check=True)
+    if snapshot:
+        from sft.models import verify_weights
+
+        if ranks != 1:
+            raise ValueError("The full-model check must run with one process")
+        verify_weights(snapshot)
+        (root / "models").mkdir()
+        (root / "models" / REVISION).symlink_to(snapshot.resolve(), target_is_directory=True)
+        print("Verified pinned Qwen 7B model, using the non-billable CPU profile", flush=True)
+    else:
+        subprocess.run([python, "-m", "sft.cli", "init"], env=env, check=True)
     with ExitStack() as stack:
         sock = stack.enter_context(socket.socket())
         sock.bind(("127.0.0.1", 0))
@@ -90,8 +103,6 @@ def run(root, services, ranks):
             start_new_session=True,
         )
         stack.callback(stop, api)
-        worker = subprocess.Popen([python, "-m", "sft.worker"], env=env, start_new_session=True)
-        stack.callback(stop, worker)
         customer = Customer(url, token)
         stack.enter_context(customer.api)
         for _ in range(200):
@@ -104,6 +115,9 @@ def run(root, services, ranks):
         else:
             raise RuntimeError("API did not become ready")
         sock.close()
+        # A new local database must be initialized before Temporal can dispatch jobs.
+        worker = subprocess.Popen([python, "-m", "sft.worker"], env=env, start_new_session=True)
+        stack.callback(stop, worker)
         client = {k: v for k, v in env.items() if not k.startswith(("AWS_", "SFT_"))}
         client.update(SFT_URL=url, SFT_TOKEN=token)
 
@@ -113,11 +127,11 @@ def run(root, services, ranks):
 
         data = [cli("upload", f"examples/{split}.jsonl") for split in ("train", "validation")]
         job = {
-            "base_model": TINY,
+            "base_model": model_id,
             "training_dataset": data[0]["id"],
             "validation_dataset": data[1]["id"],
-            "training": {"epochs": 2},
-            "budget": {"max_gpu_hours": 2},
+            "training": {"epochs": 1 if snapshot else 2},
+            "budget": {"max_gpu_hours": 0.4 if snapshot else 2},
         }
         file = root / "request.json"
         file.write_text(json.dumps(job))
@@ -125,7 +139,8 @@ def run(root, services, ranks):
         request = cli("submit", file, "--key", secrets.token_hex(10))
         assert request["billing"]["simulated"]
         last = None
-        until = time.monotonic() + 210
+        resumed = False
+        until = time.monotonic() + (1500 if snapshot else 210)
         while time.monotonic() < until:
             info = (
                 customer.api.get("/v1/fine-tuning/jobs/" + request["id"]).raise_for_status().json()
@@ -136,22 +151,51 @@ def run(root, services, ranks):
                 last = state
             if state == "succeeded":
                 break
+            if snapshot and state == "paused" and not resumed:
+                assert info["reason"] == "budget" and info["step"] > 0
+                print("Resuming simulated allocation at step", info["step"], flush=True)
+                cli("resume", info["id"], "--gpu-hours", "4")
+                resumed = True
+                continue
             if state in ("failed", "paused", "expired", "cancelled") or worker.poll() is not None:
+                for log in root.glob("jobs/demo/*/at_*/local.log"):
+                    print(log.read_text()[-2500:], flush=True)
                 raise RuntimeError(f"Smoke job did not complete: {info}")
             time.sleep(0.4)
         else:
             raise RuntimeError("Smoke job timed out")
-        print("Results", cli("metrics", info["id"]), flush=True)
+        results = cli("metrics", info["id"])
+        print("Results", results, flush=True)
+        assert len(results["ledger"]) == 1 + int(resumed)
+        assert (
+            sum(entry["gpu_seconds"] for entry in results["ledger"])
+            == info["billing"]["gpu_seconds"]
+        )
         dest = root / "adapter"
-        print("Download", cli("adapters", "download", info["adapter_id"], "--output", dest))
+        download = cli("adapters", "download", info["adapter_id"], "--output", dest)
+        print("Download", download, flush=True)
+        assert json.loads((dest / "evaluation.json").read_bytes()) == results["metrics"]
+        assert results["metrics"]["base"]["tokens"] == results["metrics"]["adapter"]["tokens"] > 0
         meta = json.loads((dest / "manifest.json").read_bytes())
-        assert meta["test_only"] and meta["base_model_id"] == TINY
+        assert meta["test_only"] and meta["base_model_id"] == model_id
+        if snapshot:
+            assert meta["trainable_parameters"] == 20_185_088 and info["step"] == 8
         assert info["billing"]["gpu_seconds"] > 0 and info["billing"]["cost_usd_micros"] == 0
         for _ in range(60):
             if not list((root / "jobs" / "demo").glob("ft_*")):
                 break
             time.sleep(0.25)
         assert not list((root / "jobs" / "demo").glob("ft_*"))
+        if services:
+            contents = s3.list_objects_v2(Bucket=bucket, Prefix="tenants/demo/jobs/")
+            assert not contents.get("Contents"), "Recovery objects survived cleanup"
+        if archive:
+            data = customer.download(info["adapter_id"])
+            assert sha(data) == download["sha256"]
+            archive.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open("xb") as out:
+                out.write(data)
+            print("Saved test adapter to", archive)
         print("PASS", flush=True)
 
 
@@ -161,6 +205,17 @@ if __name__ == "__main__":
         "--services", action="store_true", help="Use the local compose.test.yaml services"
     )
     parser.add_argument("--ranks", type=int, choices=(1, 2, 4, 8), default=1)
+    parser.add_argument(
+        "--snapshot",
+        type=Path,
+        help="Exercise the full, pinned Qwen model on CPU, with a simulated allocation cap",
+    )
+    parser.add_argument(
+        "--archive",
+        type=Path,
+        help="Keep the verified test-only adapter ZIP at a new path after the smoke run",
+    )
     options = parser.parse_args()
+    os.umask(0o077)
     with tempfile.TemporaryDirectory() as tmp:
-        run(Path(tmp), options.services, options.ranks)
+        run(Path(tmp), options.services, options.ranks, options.snapshot, options.archive)
